@@ -24,12 +24,22 @@ def check_csrf():
 db = sqlite3.connect("database.db")
 
 db.execute("""
+    CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT UNIQUE NOT NULL,
+        password_hash TEXT NOT NULL,
+        image BLOB
+    )
+""")
+
+db.execute("""
     CREATE TABLE IF NOT EXISTS movies (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
         year INTEGER NOT NULL,
         genre TEXT NOT NULL,
-        description TEXT NOT NULL
+        description TEXT NOT NULL,
+        user_id INTEGER NOT NULL REFERENCES users(id)
     )
 """)
 
@@ -37,15 +47,6 @@ db.execute("""
     CREATE TABLE IF NOT EXISTS movie_images (
         movie_id INTEGER PRIMARY KEY REFERENCES movies(id),
         image BLOB NOT NULL
-    )
-""")
-
-db.execute("""
-    CREATE TABLE IF NOT EXISTS users (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        username TEXT UNIQUE NOT NULL,
-        password_hash TEXT NOT NULL,
-        image BLOB
     )
 """)
 
@@ -67,7 +68,9 @@ db.close()
 @app.route("/")
 def index():
     db = sqlite3.connect("database.db")
-    movies = db.execute("SELECT * FROM movies").fetchall()
+    movies = db.execute(
+        "SELECT id, name, year, genre, description FROM movies"
+    ).fetchall()
     db.close()
 
     return render_template("index.html", movies=movies)
@@ -75,7 +78,6 @@ def index():
 
 @app.route("/add_movie", methods=["GET", "POST"])
 def add():
-
     require_login()
 
     if request.method == "POST":
@@ -97,8 +99,9 @@ def add():
         db = sqlite3.connect("database.db")
 
         cursor = db.execute(
-            "INSERT INTO movies (name, year, genre, description) VALUES (?, ?, ?, ?)",
-            [name, year, ", ".join(genres), description]
+            """INSERT INTO movies (name, year, genre, description, user_id)
+               VALUES (?, ?, ?, ?, ?)""",
+            [name, year, ", ".join(genres), description, session["user_id"]]
         )
 
         if image:
@@ -114,36 +117,6 @@ def add():
 
     return render_template("add.html")
 
-@app.route("/movie/<int:movie_id>/add_review", methods=["POST"])
-def add_review(movie_id):
-    require_login()
-    check_csrf()
-
-    rating = request.form["rating"]
-    comment = request.form["comment"].strip()
-
-    if not rating.isdigit() or not 1 <= int(rating) <= 10:
-        return "VIRHE: arvosanan pitää olla luku 1-10"
-    if not comment or len(comment) > 1000:
-        return "VIRHE: arvostelun pituus pitää olla 1-1000 merkkiä"
-
-    db = sqlite3.connect("database.db")
-    movie = db.execute(
-        "SELECT 1 FROM movies WHERE id = ?",
-        [movie_id]
-    ).fetchone()
-    if not movie:
-        db.close()
-        abort(404)
-
-    db.execute(
-        "INSERT INTO reviews (movie_id, user_id, rating, comment) VALUES (?, ?, ?, ?)",
-        [movie_id, session["user_id"], int(rating), comment]
-    )
-    db.commit()
-    db.close()
-
-    return redirect("/movie/" + str(movie_id))
 
 @app.route("/edit_movie/<int:movie_id>", methods=["GET", "POST"])
 def edit_movie(movie_id):
@@ -151,13 +124,15 @@ def edit_movie(movie_id):
 
     db = sqlite3.connect("database.db")
     movie = db.execute(
-        "SELECT * FROM movies WHERE id = ?",
+        "SELECT id, name, year, genre, description, user_id FROM movies WHERE id = ?",
         [movie_id]
     ).fetchone()
     db.close()
 
     if not movie:
         abort(404)
+    if movie[5] != session["user_id"]:
+        abort(403)
 
     if request.method == "GET":
         genres = movie[3].split(", ")
@@ -198,11 +173,42 @@ def edit_movie(movie_id):
     return redirect("/movie/" + str(movie_id))
 
 
+@app.route("/delete_movie/<int:movie_id>", methods=["GET", "POST"])
+def delete_movie(movie_id):
+    require_login()
+
+    db = sqlite3.connect("database.db")
+    movie = db.execute(
+        "SELECT id, name, user_id FROM movies WHERE id = ?",
+        [movie_id]
+    ).fetchone()
+    db.close()
+
+    if not movie:
+        abort(404)
+    if movie[2] != session["user_id"]:
+        abort(403)
+
+    if request.method == "GET":
+        return render_template("delete_movie.html", movie=movie)
+
+    check_csrf()
+
+    db = sqlite3.connect("database.db")
+    db.execute("DELETE FROM reviews WHERE movie_id = ?", [movie_id])
+    db.execute("DELETE FROM movie_images WHERE movie_id = ?", [movie_id])
+    db.execute("DELETE FROM movies WHERE id = ?", [movie_id])
+    db.commit()
+    db.close()
+
+    return redirect("/")
+
+
 @app.route("/movie/<int:movie_id>")
 def movie(movie_id):
     db = sqlite3.connect("database.db")
     movie = db.execute(
-        "SELECT * FROM movies WHERE id = ?",
+        "SELECT id, name, year, genre, description, user_id FROM movies WHERE id = ?",
         [movie_id]
     ).fetchone()
     has_image = db.execute(
@@ -210,7 +216,7 @@ def movie(movie_id):
         [movie_id]
     ).fetchone() is not None
     reviews = db.execute(
-        """SELECT r.rating, r.comment, r.created_at, u.username
+        """SELECT r.rating, r.comment, r.created_at, u.username, r.id, r.user_id
            FROM reviews r, users u
            WHERE r.user_id = u.id AND r.movie_id = ?
            ORDER BY r.created_at DESC""",
@@ -245,6 +251,92 @@ def movie_image(movie_id):
     response.headers.set("Content-Type", "image/jpeg")
     return response
 
+
+@app.route("/movie/<int:movie_id>/add_review", methods=["POST"])
+def add_review(movie_id):
+    require_login()
+    check_csrf()
+
+    rating = request.form["rating"]
+    comment = request.form["comment"].strip()
+
+    if not rating.isdigit() or not 1 <= int(rating) <= 10:
+        return "VIRHE: arvosanan pitää olla luku 1-10"
+    if not comment or len(comment) > 1000:
+        return "VIRHE: arvostelun pituus pitää olla 1-1000 merkkiä"
+
+    db = sqlite3.connect("database.db")
+    movie = db.execute(
+        "SELECT 1 FROM movies WHERE id = ?",
+        [movie_id]
+    ).fetchone()
+    if not movie:
+        db.close()
+        abort(404)
+
+    db.execute(
+        "INSERT INTO reviews (movie_id, user_id, rating, comment) VALUES (?, ?, ?, ?)",
+        [movie_id, session["user_id"], int(rating), comment]
+    )
+    db.commit()
+    db.close()
+
+    return redirect("/movie/" + str(movie_id))
+
+
+@app.route("/delete_review/<int:review_id>", methods=["POST"])
+def delete_review(review_id):
+    require_login()
+    check_csrf()
+
+    db = sqlite3.connect("database.db")
+    review = db.execute(
+        "SELECT movie_id, user_id FROM reviews WHERE id = ?",
+        [review_id]
+    ).fetchone()
+
+    if not review:
+        db.close()
+        abort(404)
+    if review[1] != session["user_id"]:
+        db.close()
+        abort(403)
+
+    db.execute("DELETE FROM reviews WHERE id = ?", [review_id])
+    db.commit()
+    db.close()
+
+    return redirect("/movie/" + str(review[0]))
+
+@app.route("/user/<int:user_id>")
+def user_page(user_id):
+    db = sqlite3.connect("database.db")
+    user = db.execute(
+        "SELECT id, username FROM users WHERE id = ?", [user_id]
+    ).fetchone()
+    if not user:
+        db.close()
+        abort(404)
+
+    movie_count = db.execute(
+        "SELECT COUNT(*) FROM movies WHERE user_id = ?", [user_id]
+    ).fetchone()[0]
+    review_count, avg_rating = db.execute(
+        "SELECT COUNT(*), AVG(rating) FROM reviews WHERE user_id = ?", [user_id]
+    ).fetchone()
+    movies = db.execute(
+        "SELECT id, name, year FROM movies WHERE user_id = ? ORDER BY name",
+        [user_id]
+    ).fetchall()
+    db.close()
+
+    if avg_rating is not None:
+        avg_rating = round(avg_rating, 1)
+
+    return render_template("user.html", user=user, movie_count=movie_count,
+                           review_count=review_count, average=avg_rating,
+                           movies=movies)
+
 @app.route("/search")
 def search():
     query = request.args.get("query")
@@ -254,7 +346,8 @@ def search():
         like = "%" + query + "%"
         db = sqlite3.connect("database.db")
         results = db.execute(
-            """SELECT * FROM movies
+            """SELECT id, name, year, genre, description
+               FROM movies
                WHERE name LIKE ? OR genre LIKE ? OR description LIKE ?
                ORDER BY name""",
             [like, like, like]
@@ -262,7 +355,8 @@ def search():
         db.close()
 
     return render_template("index.html", query=query, results=results)
-    
+
+
 @app.route("/register")
 def register():
     return render_template("register.html")

@@ -27,11 +27,14 @@
     <p>Genre: {{ movie[3] }}</p>
     <p>{{ movie[4] }}</p>
 
-    {% if session.username %}
-    <a href="/edit_movie/{{ movie[0] }}"><button type="button">Muokkaa elokuvaa</button></a>
+    {% if session.user_id and session.user_id == movie[5] %}
+    <p>
+        <a href="/edit_movie/{{ movie[0] }}"><button type="button">Muokkaa elokuvaa</button></a>
+        <a href="/delete_movie/{{ movie[0] }}"><button type="button">Poista elokuva</button></a>
+    </p>
     {% endif %}
 
-        {% if session.username %}
+    {% if session.username %}
     <h3>Lisää arvostelu</h3>
     <form action="/movie/{{ movie[0] }}/add_review" method="post">
         <p>Arvosana (1-10): <br />
@@ -47,22 +50,27 @@
     <p>Kirjaudu sisään lisätäksesi arvostelun.</p>
     {% endif %}
 
-        <h2>Arvostelut</h2>
+    <h2>Arvostelut</h2>
 
     {% if reviews %}
     <p>Keskiarvo: <strong>{{ average }}</strong> / 10 ({{ reviews | count }} arvostelua)</p>
     <ul>
         {% for review in reviews %}
         <li>
-            <strong>{{ review[3] }}</strong>: {{ review[0] }}/10 ({{ review[2] }})<br>
+<strong><a href="/user/{{ review[5] }}">{{ review[3] }}</a></strong>: {{ review[0] }}/10 ({{ review[2] }})<br>
             {{ review[1] }}
+            {% if session.user_id and session.user_id == review[5] %}
+            <form action="/delete_review/{{ review[4] }}" method="post">
+                <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}" />
+                <input type="submit" value="Poista arvostelu" />
+            </form>
+            {% endif %}
         </li>
         {% endfor %}
     </ul>
     {% else %}
     <p>Ei vielä arvosteluja.</p>
     {% endif %}
-
 
     <p><a href="/">Takaisin etusivulle</a></p>
 </body>
