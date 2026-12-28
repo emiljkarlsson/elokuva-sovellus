@@ -1,11 +1,11 @@
 <!DOCTYPE html>
 <html>
- 
+
 <head>
   <meta charset="utf-8">
   <title>Lisää elokuva</title>
 </head>
- 
+
 <body>
   <h1>Lisää elokuva</h1>
   <form action="/add_movie" method="post" enctype="multipart/form-data">
@@ -17,8 +17,9 @@
     </p>
     <p>Valitse genre(t):</p>
     <p>
-      <input type="checkbox" name="genre" value="Draama" /> Draama
-      <input type="checkbox" name="genre" value="Komedia" /> Komedia
+      {% for genre in genres %}
+      <input type="checkbox" name="genre" value="{{ genre[0] }}" /> {{ genre[1] }}
+      {% endfor %}
     </p>
     <p>Kuvaus: <br />
       <textarea name="description" rows="3" cols="50"></textarea>
@@ -31,6 +32,5 @@
   </form>
   <p><a href="/">Takaisin etusivulle</a></p>
 </body>
- 
+
 </html>
- 

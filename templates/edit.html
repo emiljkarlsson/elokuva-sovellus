@@ -17,11 +17,12 @@
     </p>
     <p>Valitse genre(t):</p>
     <p>
-      <input type="checkbox" name="genre" value="Draama" {% if "Draama" in genres %}checked{% endif %} /> Draama
-      <input type="checkbox" name="genre" value="Komedia" {% if "Komedia" in genres %}checked{% endif %} /> Komedia
+      {% for genre in genres %}
+      <input type="checkbox" name="genre" value="{{ genre[0] }}" {% if genre[0] in selected %}checked{% endif %} /> {{ genre[1] }}
+      {% endfor %}
     </p>
     <p>Kuvaus: <br />
-      <textarea name="description" rows="3" cols="50">{{ movie[4] }}</textarea>
+      <textarea name="description" rows="3" cols="50">{{ movie[3] }}</textarea>
     </p>
     <p>Vaihda kuva (jpg): <br />
       <input type="file" name="image" accept=".jpg" />
@@ -30,6 +31,6 @@
     <input type="submit" value="Tallenna" />
   </form>
   <p><a href="/movie/{{ movie[0] }}">Takaisin elokuvan sivulle</a></p>
-</body> 
+</body>
 
 </html>

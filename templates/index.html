@@ -55,6 +55,15 @@
         </li>
         {% endfor %}
     </ul>
+
+    {% if page_count > 1 %}
+    <p>
+        {% if page > 1 %}<a href="/search?query={{ query | urlencode }}&page={{ page - 1 }}">Edellinen</a>{% endif %}
+        Sivu {{ page }} / {{ page_count }}
+        {% if page < page_count %}<a href="/search?query={{ query | urlencode }}&page={{ page + 1 }}">Seuraava</a>{% endif %}
+    </p>
+    {% endif %}
+
     {% else %}
     <p>Ei hakutuloksia.</p>
     {% endif %}
@@ -75,6 +84,15 @@
         </li>
         {% endfor %}
     </ul>
+
+    {% if page_count > 1 %}
+    <p>
+        {% if page > 1 %}<a href="/?page={{ page - 1 }}">Edellinen</a>{% endif %}
+        Sivu {{ page }} / {{ page_count }}
+        {% if page < page_count %}<a href="/?page={{ page + 1 }}">Seuraava</a>{% endif %}
+    </p>
+    {% endif %}
+
     {% else %}
     <p>Ei vielä elokuvia.</p>
     {% endif %}

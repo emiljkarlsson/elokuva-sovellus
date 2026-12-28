@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="utf-8">
+    <title>Poista elokuva</title>
+</head>
+
+<body>
+    <h1>Poista elokuva</h1>
+
+    <p>Haluatko varmasti poistaa elokuvan <strong>{{ movie[1] }}</strong>?
+        Samalla poistetaan elokuvan kuva ja kaikki sen arvostelut.</p>
+
+    <form action="/delete_movie/{{ movie[0] }}" method="post">
+        <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}" />
+        <input type="submit" value="Poista" />
+    </form>
+
+    <p><a href="/movie/{{ movie[0] }}">Peruuta</a></p>
+</body>
+
+</html>

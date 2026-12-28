@@ -1,12 +1,29 @@
 from flask import Flask
 from flask import render_template, request, redirect, session, abort, make_response
 import sqlite3
+import math
 from werkzeug.security import generate_password_hash, check_password_hash
 import config
 import secrets
 
 app = Flask(__name__)
 app.secret_key = config.secret_key
+
+PAGE_SIZE = 10
+
+GENRES = ["Draama", "Komedia", "Toiminta", "Jännitys", "Kauhu",
+          "Tieteiselokuva", "Dokumentti"]
+
+# Elokuvalistausten yhteiset SQL-osat (genret yhdistetään yhdeksi tekstiksi)
+MOVIE_COLUMNS = """m.id, m.name, m.year,
+                   COALESCE(GROUP_CONCAT(g.name, ', '), ''), m.description"""
+MOVIE_JOINS = """FROM movies m
+                 LEFT JOIN movie_genres mg ON mg.movie_id = m.id
+                 LEFT JOIN genres g ON g.id = mg.genre_id"""
+SEARCH_FILTER = """(m.name LIKE ? OR m.description LIKE ? OR m.id IN (
+                      SELECT mg2.movie_id FROM movie_genres mg2
+                      JOIN genres g2 ON g2.id = mg2.genre_id
+                      WHERE g2.name LIKE ?))"""
 
 
 def require_login():
@@ -19,6 +36,21 @@ def check_csrf():
         abort(403)
     if request.form.get("csrf_token") != session["csrf_token"]:
         abort(403)
+
+
+def get_genres():
+    db = sqlite3.connect("database.db")
+    genres = db.execute("SELECT id, name FROM genres ORDER BY name").fetchall()
+    db.close()
+    return genres
+
+
+def parse_genre_ids(genres):
+    valid = {str(g[0]) for g in genres}
+    selected = request.form.getlist("genre")
+    if any(g not in valid for g in selected):
+        abort(403)
+    return sorted({int(g) for g in selected})
 
 
 db = sqlite3.connect("database.db")
@@ -37,9 +69,23 @@ db.execute("""
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
         year INTEGER NOT NULL,
-        genre TEXT NOT NULL,
         description TEXT NOT NULL,
         user_id INTEGER NOT NULL REFERENCES users(id)
+    )
+""")
+
+db.execute("""
+    CREATE TABLE IF NOT EXISTS genres (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT UNIQUE NOT NULL
+    )
+""")
+
+db.execute("""
+    CREATE TABLE IF NOT EXISTS movie_genres (
+        movie_id INTEGER NOT NULL REFERENCES movies(id),
+        genre_id INTEGER NOT NULL REFERENCES genres(id),
+        PRIMARY KEY (movie_id, genre_id)
     )
 """)
 
@@ -61,31 +107,53 @@ db.execute("""
     )
 """)
 
+db.execute("CREATE INDEX IF NOT EXISTS idx_movies_user ON movies(user_id)")
+db.execute("CREATE INDEX IF NOT EXISTS idx_reviews_movie ON reviews(movie_id)")
+db.execute("CREATE INDEX IF NOT EXISTS idx_reviews_user ON reviews(user_id)")
+db.execute("CREATE INDEX IF NOT EXISTS idx_movie_genres_genre ON movie_genres(genre_id)")
+
+for genre_name in GENRES:
+    db.execute("INSERT OR IGNORE INTO genres (name) VALUES (?)", [genre_name])
+
 db.commit()
 db.close()
 
 
 @app.route("/")
 def index():
+    page = request.args.get("page", 1, type=int)
+
     db = sqlite3.connect("database.db")
+    movie_count = db.execute("SELECT COUNT(*) FROM movies").fetchone()[0]
+    page_count = max(1, math.ceil(movie_count / PAGE_SIZE))
+    page = max(1, min(page, page_count))
+
     movies = db.execute(
-        "SELECT id, name, year, genre, description FROM movies"
+        f"""SELECT {MOVIE_COLUMNS}
+            {MOVIE_JOINS}
+            GROUP BY m.id
+            ORDER BY m.id DESC
+            LIMIT ? OFFSET ?""",
+        [PAGE_SIZE, PAGE_SIZE * (page - 1)]
     ).fetchall()
     db.close()
 
-    return render_template("index.html", movies=movies)
+    return render_template("index.html", movies=movies,
+                           page=page, page_count=page_count)
 
 
 @app.route("/add_movie", methods=["GET", "POST"])
 def add():
     require_login()
 
+    genres = get_genres()
+
     if request.method == "POST":
         check_csrf()
         name = request.form["name"]
         year = request.form["year"]
         description = request.form["description"]
-        genres = request.form.getlist("genre")
+        genre_ids = parse_genre_ids(genres)
 
         file = request.files.get("image")
         image = None
@@ -99,15 +167,22 @@ def add():
         db = sqlite3.connect("database.db")
 
         cursor = db.execute(
-            """INSERT INTO movies (name, year, genre, description, user_id)
-               VALUES (?, ?, ?, ?, ?)""",
-            [name, year, ", ".join(genres), description, session["user_id"]]
+            """INSERT INTO movies (name, year, description, user_id)
+               VALUES (?, ?, ?, ?)""",
+            [name, year, description, session["user_id"]]
         )
+        movie_id = cursor.lastrowid
+
+        for genre_id in genre_ids:
+            db.execute(
+                "INSERT INTO movie_genres (movie_id, genre_id) VALUES (?, ?)",
+                [movie_id, genre_id]
+            )
 
         if image:
             db.execute(
                 "INSERT INTO movie_images (movie_id, image) VALUES (?, ?)",
-                [cursor.lastrowid, image]
+                [movie_id, image]
             )
 
         db.commit()
@@ -115,7 +190,7 @@ def add():
 
         return redirect("/")
 
-    return render_template("add.html")
+    return render_template("add.html", genres=genres)
 
 
 @app.route("/edit_movie/<int:movie_id>", methods=["GET", "POST"])
@@ -124,26 +199,32 @@ def edit_movie(movie_id):
 
     db = sqlite3.connect("database.db")
     movie = db.execute(
-        "SELECT id, name, year, genre, description, user_id FROM movies WHERE id = ?",
+        "SELECT id, name, year, description, user_id FROM movies WHERE id = ?",
         [movie_id]
     ).fetchone()
+    selected = {row[0] for row in db.execute(
+        "SELECT genre_id FROM movie_genres WHERE movie_id = ?",
+        [movie_id]
+    ).fetchall()}
     db.close()
 
     if not movie:
         abort(404)
-    if movie[5] != session["user_id"]:
+    if movie[4] != session["user_id"]:
         abort(403)
 
+    genres = get_genres()
+
     if request.method == "GET":
-        genres = movie[3].split(", ")
-        return render_template("edit.html", movie=movie, genres=genres)
+        return render_template("edit.html", movie=movie, genres=genres,
+                               selected=selected)
 
     check_csrf()
 
     name = request.form["name"]
     year = request.form["year"]
     description = request.form["description"]
-    genres = request.form.getlist("genre")
+    genre_ids = parse_genre_ids(genres)
 
     file = request.files.get("image")
     image = None
@@ -157,9 +238,16 @@ def edit_movie(movie_id):
     db = sqlite3.connect("database.db")
 
     db.execute(
-        "UPDATE movies SET name = ?, year = ?, genre = ?, description = ? WHERE id = ?",
-        [name, year, ", ".join(genres), description, movie_id]
+        "UPDATE movies SET name = ?, year = ?, description = ? WHERE id = ?",
+        [name, year, description, movie_id]
     )
+
+    db.execute("DELETE FROM movie_genres WHERE movie_id = ?", [movie_id])
+    for genre_id in genre_ids:
+        db.execute(
+            "INSERT INTO movie_genres (movie_id, genre_id) VALUES (?, ?)",
+            [movie_id, genre_id]
+        )
 
     if image:
         db.execute(
@@ -197,6 +285,7 @@ def delete_movie(movie_id):
     db = sqlite3.connect("database.db")
     db.execute("DELETE FROM reviews WHERE movie_id = ?", [movie_id])
     db.execute("DELETE FROM movie_images WHERE movie_id = ?", [movie_id])
+    db.execute("DELETE FROM movie_genres WHERE movie_id = ?", [movie_id])
     db.execute("DELETE FROM movies WHERE id = ?", [movie_id])
     db.commit()
     db.close()
@@ -208,7 +297,10 @@ def delete_movie(movie_id):
 def movie(movie_id):
     db = sqlite3.connect("database.db")
     movie = db.execute(
-        "SELECT id, name, year, genre, description, user_id FROM movies WHERE id = ?",
+        f"""SELECT {MOVIE_COLUMNS}, m.user_id
+            {MOVIE_JOINS}
+            WHERE m.id = ?
+            GROUP BY m.id""",
         [movie_id]
     ).fetchone()
     has_image = db.execute(
@@ -308,6 +400,7 @@ def delete_review(review_id):
 
     return redirect("/movie/" + str(review[0]))
 
+
 @app.route("/user/<int:user_id>")
 def user_page(user_id):
     db = sqlite3.connect("database.db")
@@ -337,24 +430,37 @@ def user_page(user_id):
                            review_count=review_count, average=avg_rating,
                            movies=movies)
 
+
 @app.route("/search")
 def search():
     query = request.args.get("query")
-    results = []
+    if not query:
+        return redirect("/")
 
-    if query:
-        like = "%" + query + "%"
-        db = sqlite3.connect("database.db")
-        results = db.execute(
-            """SELECT id, name, year, genre, description
-               FROM movies
-               WHERE name LIKE ? OR genre LIKE ? OR description LIKE ?
-               ORDER BY name""",
-            [like, like, like]
-        ).fetchall()
-        db.close()
+    page = request.args.get("page", 1, type=int)
+    like = "%" + query + "%"
 
-    return render_template("index.html", query=query, results=results)
+    db = sqlite3.connect("database.db")
+    result_count = db.execute(
+        f"SELECT COUNT(*) FROM movies m WHERE {SEARCH_FILTER}",
+        [like, like, like]
+    ).fetchone()[0]
+    page_count = max(1, math.ceil(result_count / PAGE_SIZE))
+    page = max(1, min(page, page_count))
+
+    results = db.execute(
+        f"""SELECT {MOVIE_COLUMNS}
+            {MOVIE_JOINS}
+            WHERE {SEARCH_FILTER}
+            GROUP BY m.id
+            ORDER BY m.name
+            LIMIT ? OFFSET ?""",
+        [like, like, like, PAGE_SIZE, PAGE_SIZE * (page - 1)]
+    ).fetchall()
+    db.close()
+
+    return render_template("index.html", query=query, results=results,
+                           page=page, page_count=page_count)
 
 
 @app.route("/register")
