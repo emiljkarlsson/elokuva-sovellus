@@ -5,16 +5,17 @@ import math
 from werkzeug.security import generate_password_hash, check_password_hash
 import config
 import secrets
+from datetime import date
 
 app = Flask(__name__)
 app.secret_key = config.secret_key
 
 PAGE_SIZE = 10
+MAX_IMAGE_SIZE = 100 * 1024
 
 GENRES = ["Draama", "Komedia", "Toiminta", "Jännitys", "Kauhu",
           "Tieteiselokuva", "Dokumentti"]
 
-# Elokuvalistausten yhteiset SQL-osat (genret yhdistetään yhdeksi tekstiksi)
 MOVIE_COLUMNS = """m.id, m.name, m.year,
                    COALESCE(GROUP_CONCAT(g.name, ', '), ''), m.description"""
 MOVIE_JOINS = """FROM movies m
@@ -37,6 +38,39 @@ def check_csrf():
     if request.form.get("csrf_token") != session["csrf_token"]:
         abort(403)
 
+def render_error(message):
+    return render_template("error.html", message=message), 400
+
+
+def validate_movie_form():
+    name = request.form.get("name", "").strip()
+    year = request.form.get("year", "").strip()
+    description = request.form.get("description", "").strip()
+
+    if not name or len(name) > 100:
+        return None, "Elokuvan nimen pituuden pitää olla 1-100 merkkiä"
+    if not (year.isascii() and year.isdigit()):
+        return None, "Vuoden pitää olla kokonaisluku"
+    if not 1888 <= int(year) <= date.today().year + 5:
+        return None, "Vuoden pitää olla väliltä 1888-%d" % (date.today().year + 5)
+    if not description or len(description) > 2000:
+        return None, "Kuvauksen pituuden pitää olla 1-2000 merkkiä"
+
+    return (name, int(year), description), None
+
+
+def read_image():
+    file = request.files.get("image")
+    if not file or not file.filename:
+        return None, None
+    if not file.filename.lower().endswith(".jpg"):
+        return None, "Kuvan pitää olla jpg-tiedosto"
+    image = file.read(MAX_IMAGE_SIZE + 1)
+    if len(image) > MAX_IMAGE_SIZE:
+        return None, "Kuva on liian suuri (enintään 100 kB)"
+    if not image.startswith(b"\xff\xd8\xff"):
+        return None, "Tiedosto ei ole kelvollinen jpg-kuva"
+    return image, None
 
 def get_genres():
     db = sqlite3.connect("database.db")
@@ -150,19 +184,17 @@ def add():
 
     if request.method == "POST":
         check_csrf()
-        name = request.form["name"]
-        year = request.form["year"]
-        description = request.form["description"]
+
+        movie_data, error = validate_movie_form()
+        if error:
+            return render_error(error)
+        name, year, description = movie_data
+
         genre_ids = parse_genre_ids(genres)
 
-        file = request.files.get("image")
-        image = None
-        if file and file.filename:
-            if not file.filename.lower().endswith(".jpg"):
-                return "VIRHE: väärä tiedostomuoto"
-            image = file.read()
-            if len(image) > 100 * 1024:
-                return "VIRHE: liian suuri kuva"
+        image, error = read_image()
+        if error:
+            return render_error(error)
 
         db = sqlite3.connect("database.db")
 
@@ -192,7 +224,6 @@ def add():
 
     return render_template("add.html", genres=genres)
 
-
 @app.route("/edit_movie/<int:movie_id>", methods=["GET", "POST"])
 def edit_movie(movie_id):
     require_login()
@@ -221,19 +252,16 @@ def edit_movie(movie_id):
 
     check_csrf()
 
-    name = request.form["name"]
-    year = request.form["year"]
-    description = request.form["description"]
+    movie_data, error = validate_movie_form()
+    if error:
+        return render_error(error)
+    name, year, description = movie_data
+
     genre_ids = parse_genre_ids(genres)
 
-    file = request.files.get("image")
-    image = None
-    if file and file.filename:
-        if not file.filename.lower().endswith(".jpg"):
-            return "VIRHE: väärä tiedostomuoto"
-        image = file.read()
-        if len(image) > 100 * 1024:
-            return "VIRHE: liian suuri kuva"
+    image, error = read_image()
+    if error:
+        return render_error(error)
 
     db = sqlite3.connect("database.db")
 
@@ -349,13 +377,13 @@ def add_review(movie_id):
     require_login()
     check_csrf()
 
-    rating = request.form["rating"]
-    comment = request.form["comment"].strip()
+    rating = request.form.get("rating", "")
+    comment = request.form.get("comment", "").strip()
 
-    if not rating.isdigit() or not 1 <= int(rating) <= 10:
-        return "VIRHE: arvosanan pitää olla luku 1-10"
+    if not (rating.isascii() and rating.isdigit()) or not 1 <= int(rating) <= 10:
+        return render_error("Arvosanan pitää olla luku 1-10")
     if not comment or len(comment) > 1000:
-        return "VIRHE: arvostelun pituus pitää olla 1-1000 merkkiä"
+        return render_error("Arvostelun pituuden pitää olla 1-1000 merkkiä")
 
     db = sqlite3.connect("database.db")
     movie = db.execute(
@@ -374,7 +402,6 @@ def add_review(movie_id):
     db.close()
 
     return redirect("/movie/" + str(movie_id))
-
 
 @app.route("/delete_review/<int:review_id>", methods=["POST"])
 def delete_review(review_id):
@@ -470,14 +497,16 @@ def register():
 
 @app.route("/create", methods=["POST"])
 def create():
-    username = request.form["username"].strip()
-    password1 = request.form["password1"]
-    password2 = request.form["password2"]
+    username = request.form.get("username", "").strip()
+    password1 = request.form.get("password1", "")
+    password2 = request.form.get("password2", "")
 
-    if not username or not password1:
-        return "VIRHE: tunnus ja salasana eivät saa olla tyhjiä"
+    if not 3 <= len(username) <= 30:
+        return render_error("Tunnuksen pituuden pitää olla 3-30 merkkiä")
+    if not 8 <= len(password1) <= 100:
+        return render_error("Salasanan pituuden pitää olla 8-100 merkkiä")
     if password1 != password2:
-        return "VIRHE: salasanat eivät ole samat"
+        return render_error("Salasanat eivät ole samat")
 
     password_hash = generate_password_hash(password1)
 
@@ -489,12 +518,11 @@ def create():
         )
         db.commit()
     except sqlite3.IntegrityError:
-        return "VIRHE: tunnus on jo varattu"
+        return render_error("Tunnus on jo varattu")
     finally:
         db.close()
 
-    return 'Tunnus luotu. <a href="/login">Kirjaudu sisään</a>'
-
+    return render_template("login.html", message="Tunnus luotu. Voit nyt kirjautua sisään.")
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -517,7 +545,7 @@ def login():
         session["csrf_token"] = secrets.token_hex(16)
         return redirect("/")
 
-    return 'VIRHE: väärä tunnus tai salasana. <a href="/login">Yritä uudelleen</a>'
+    return render_template("login.html", error="Väärä tunnus tai salasana")
 
 
 @app.route("/logout")

@@ -10,10 +10,10 @@
   <h1>Lisää elokuva</h1>
   <form action="/add_movie" method="post" enctype="multipart/form-data">
     <p>Elokuvan nimi: <br />
-      <textarea name="name" rows="1" cols="50"></textarea>
+      <input type="text" name="name" maxlength="100" size="50" required />
     </p>
     <p>Vuosi: <br />
-      <textarea name="year" rows="1" cols="4"></textarea>
+      <input type="number" name="year" min="1888" required />
     </p>
     <p>Valitse genre(t):</p>
     <p>
@@ -22,7 +22,7 @@
       {% endfor %}
     </p>
     <p>Kuvaus: <br />
-      <textarea name="description" rows="3" cols="50"></textarea>
+      <textarea name="description" rows="3" cols="50" maxlength="2000" required></textarea>
     </p>
     <p>Kuva (jpg, enintään 100 kB): <br />
       <input type="file" name="image" accept=".jpg" />

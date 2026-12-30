@@ -8,6 +8,8 @@
 
 <body>
   <h1>Kirjaudu sisään</h1>
+  {% if message %}<p>{{ message }}</p>{% endif %}
+  {% if error %}<p>{{ error }}</p>{% endif %}
   <form action="/login" method="post">
     <p>
       Tunnus: <br />

@@ -2,15 +2,12 @@ import random
 import sqlite3
 from werkzeug.security import generate_password_hash
 
-import app  # luo taulut, indeksit ja genret, jos niitä ei vielä ole
-
 USER_COUNT = 1000
 MOVIE_COUNT = 100000
 REVIEW_COUNT = 1000000
 
 db = sqlite3.connect("database.db")
 
-# Sama salasana kaikille testikäyttäjille ("salasana"), koska hashaus on hidasta
 password_hash = generate_password_hash("salasana")
 db.executemany(
     "INSERT INTO users (username, password_hash) VALUES (?, ?)",
