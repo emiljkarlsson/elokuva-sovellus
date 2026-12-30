@@ -39,3 +39,8 @@ Sovelluksessa käyttäjät voivat lisätä elokuvia ja arvostella niitä.
    ```
    flask run
    ```
+
+   ##Tekoäly
+
+
+   Sovelluksen luomisessa on käytetty tekoälyä
